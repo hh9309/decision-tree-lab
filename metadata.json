@@ -1,0 +1,6 @@
+{
+  "name": "风险型决策树实验室",
+  "description": "交互式管理与风险决策树实验室：包含EMV期望货币价值计算、Rollback逆向剪枝推算、临界点与敏感性分析、经典商业案例库、Python/Graphviz/蒙特卡洛代码引擎、AI风险偏好诊断与决策报告导出。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
