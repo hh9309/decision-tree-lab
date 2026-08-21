@@ -418,52 +418,66 @@ Error generating stack: `+u.message+`
 `,t}function m4(e){return`"""
 风险型决策树实验室 - Python 期望货币价值 (EMV) 与 蒙特卡洛 (Monte Carlo) 模拟引擎
 自动由 风险型决策树实验室 (Risk & Management Decision Tree Lab) 生成
+可在任意 Python 3 环境下直接运行 (依赖: numpy, matplotlib)
 """
 
 import numpy as np
 import matplotlib.pyplot as plt
 
+# 兼容性定义 (防止任何命名冲突)
+null = None
+true = True
+false = False
+
 # 1. 决策树节点数据结构
-tree_data = ${JSON.stringify(e,null,4)}
+tree_data = ${JSON.stringify(e,null,4).replace(/:\s*null/g,": None").replace(/:\s*true/g,": True").replace(/:\s*false/g,": False")}
 
 def evaluate_node(node_id, nodes):
     node = nodes[node_id]
+    children_ids = node.get('childrenIds') or []
+    node_cost = node.get('cost') or 0
     
-    # 终局节点
-    if node['type'] == 'terminal' or len(node['childrenIds']) == 0:
-        net_payoff = node['payoff'] - node.get('cost', 0)
+    # 终局节点 (Terminal Node)
+    if node.get('type') == 'terminal' or len(children_ids) == 0:
+        payoff = node.get('payoff') or 0
+        net_payoff = payoff - node_cost
         node['emv'] = net_payoff
         return net_payoff
 
-    # 机会节点: E = sum(P_i * V_i)
-    if node['type'] == 'chance':
+    # 机会节点 (Chance Node): E = sum(P_i * (V_i - Cost_i)) - Node_Cost
+    if node.get('type') == 'chance':
         total_emv = 0.0
-        for child_id in node['childrenIds']:
+        for child_id in children_ids:
             child = nodes[child_id]
             child_emv = evaluate_node(child_id, nodes)
-            total_emv += child['prob'] * (child_emv - child.get('cost', 0))
-        node['emv'] = total_emv - node.get('cost', 0)
+            child_cost = child.get('cost') or 0
+            child_prob = child.get('prob') or 0
+            total_emv += child_prob * (child_emv - child_cost)
+        node['emv'] = total_emv - node_cost
         return node['emv']
 
-    # 决策节点: max(EMV_i)
-    if node['type'] == 'decision':
+    # 决策节点 (Decision Node): max(EMV_i - Cost_i) - Node_Cost
+    if node.get('type') == 'decision':
         max_emv = -float('inf')
         best_child_id = None
-        for child_id in node['childrenIds']:
+        for child_id in children_ids:
             child = nodes[child_id]
             child_emv = evaluate_node(child_id, nodes)
-            net_val = child_emv - child.get('cost', 0)
+            child_cost = child.get('cost') or 0
+            net_val = child_emv - child_cost
             if net_val > max_emv:
                 max_emv = net_val
                 best_child_id = child_id
         
         # 记录最佳路径与剪枝标记
-        for child_id in node['childrenIds']:
+        for child_id in children_ids:
             nodes[child_id]['isOptimal'] = (child_id == best_child_id)
             nodes[child_id]['isPruned'] = (child_id != best_child_id)
 
-        node['emv'] = max_emv - node.get('cost', 0)
+        node['emv'] = (max_emv if max_emv != -float('inf') else 0.0) - node_cost
         return node['emv']
+
+    return 0.0
 
 # 2. 执行 Rollback 剪枝计算
 root_id = tree_data['rootId']
@@ -476,44 +490,60 @@ print("=" * 60)
 
 root_node = tree_data['nodes'][root_id]
 print("第一级决策方案比较:")
-for child_id in root_node['childrenIds']:
+for child_id in (root_node.get('childrenIds') or []):
     child = tree_data['nodes'][child_id]
-    status = "[最优选择 √]" if child.get('isOptimal') else "[已剪枝 X]"
-    print(f"  - 方案【{child['name']}】: EMV = {child.get('emv', 0):.2f} 万元 | {status}")
+    status = "[最优选择 ★]" if child.get('isOptimal') else "[已剪枝 X]"
+    print(f"  - 方案【{child.get('name', child_id)}】: EMV = {(child.get('emv') or 0):.2f} 万元 | {status}")
 
 # 3. 蒙特卡洛 (Monte Carlo) 风险概率分布模拟 (10,000 次)
 def run_monte_carlo(simulations=10000):
     print("\\n正在运行 10,000 次蒙特卡洛风险模拟...")
     np.random.seed(42)
     
-    # 模拟各首层方案的损益分布
     results = {}
-    for child_id in root_node['childrenIds']:
+    root_children = root_node.get('childrenIds') or []
+    for child_id in root_children:
         child = tree_data['nodes'][child_id]
-        alt_name = child['name']
+        alt_name = child.get('name', child_id)
+        child_cost = child.get('cost') or 0
         
         # 如果子节点是机会节点，根据其概率分布进行采样
-        if child['type'] == 'chance':
+        if child.get('type') == 'chance':
             outcomes = []
             probs = []
-            for leaf_id in child['childrenIds']:
+            leaf_ids = child.get('childrenIds') or []
+            for leaf_id in leaf_ids:
                 leaf = tree_data['nodes'][leaf_id]
-                outcomes.append(leaf.get('payoff', 0) - leaf.get('cost', 0) - child.get('cost', 0))
-                probs.append(leaf.get('prob', 0))
+                leaf_payoff = leaf.get('payoff') or 0
+                leaf_cost = leaf.get('cost') or 0
+                outcomes.append(leaf_payoff - leaf_cost - child_cost)
+                probs.append(leaf.get('prob') or 0)
             
-            # 使用 Multinomial 采样
-            samples = np.random.choice(outcomes, size=simulations, p=probs)
-            results[alt_name] = samples
+            if outcomes:
+                probs_arr = np.array(probs, dtype=float)
+                prob_sum = np.sum(probs_arr)
+                if prob_sum > 0:
+                    probs_arr = probs_arr / prob_sum
+                else:
+                    probs_arr = np.ones(len(outcomes)) / len(outcomes)
+                
+                # 使用加权概率分布采样
+                samples = np.random.choice(outcomes, size=simulations, p=probs_arr)
+                results[alt_name] = samples
+            else:
+                results[alt_name] = np.zeros(simulations)
         else:
-            results[alt_name] = np.full(simulations, child.get('payoff', 0) - child.get('cost', 0))
+            payoff = (child.get('payoff') or 0) - child_cost
+            results[alt_name] = np.full(simulations, payoff)
 
     # 打印风险分布指标
+    print("各方案风险分布与极值指标:")
     for name, samples in results.items():
         p_loss = np.mean(samples < 0) * 100
         p95 = np.percentile(samples, 5) # 5% VaR (Value at Risk)
         print(f"方案【{name}】:")
-        print(f"  均值 EMV: {np.mean(samples):.2f} 万元 | 标准差: {np.std(samples):.2f}")
-        print(f"  亏损概率 P(Loss < 0): {p_loss:.1f}% | 5% 极值 VaR: {p95:.2f} 万元")
+        print(f"  ▸ 均值 EMV: {np.mean(samples):.2f} 万元 | 标准差: {np.std(samples):.2f}")
+        print(f"  ▸ 亏损概率 P(Loss < 0): {p_loss:.1f}% | 5% 极值 VaR: {p95:.2f} 万元")
 
 if __name__ == "__main__":
     run_monte_carlo()
